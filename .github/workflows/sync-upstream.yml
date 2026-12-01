@@ -1,0 +1,96 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "0 */4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - branch: master
+            mode: ff-only
+          - branch: feature-control-api
+            mode: merge
+
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.branch }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/LmeSzinc/AzurLaneAutoScript.git
+          git fetch upstream master
+
+      - name: Sync branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_BRANCH: ${{ matrix.branch }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+
+          if git merge-base --is-ancestor upstream/master HEAD; then
+            echo "No upstream update for $TARGET_BRANCH"
+            exit 0
+          fi
+
+          if [ "$MODE" = "ff-only" ]; then
+            if ! git merge --ff-only upstream/master; then
+              SAFE_BRANCH="sync/master-upstream"
+              git push --force origin refs/remotes/upstream/master:refs/heads/"$SAFE_BRANCH"
+
+              if ! gh pr view "$SAFE_BRANCH" --json url >/dev/null 2>&1; then
+                gh pr create \
+                  --base "$TARGET_BRANCH" \
+                  --head "$SAFE_BRANCH" \
+                  --title "Sync upstream into master" \
+                  --body "Fork master cannot fast-forward to upstream/master. Please review manually."
+              else
+                echo "Conflict PR already exists"
+              fi
+              exit 1
+            fi
+
+            git push origin HEAD:refs/heads/"$TARGET_BRANCH"
+            exit 0
+          fi
+
+          if git merge --no-ff --no-edit upstream/master; then
+            git push origin HEAD:refs/heads/"$TARGET_BRANCH"
+            exit 0
+          fi
+
+          git merge --abort || true
+          SAFE_BRANCH="sync/feature-control-api-upstream"
+          git push --force origin refs/remotes/upstream/master:refs/heads/"$SAFE_BRANCH"
+
+          if ! gh pr view "$SAFE_BRANCH" --json url >/dev/null 2>&1; then
+            gh pr create \
+              --base "$TARGET_BRANCH" \
+              --head "$SAFE_BRANCH" \
+              --title "Sync upstream into feature-control-api" \
+              --body "Upstream merge has conflicts. Please resolve manually."
+          else
+            echo "Conflict PR already exists"
+          fi
+          exit 1
