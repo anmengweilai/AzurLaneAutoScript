@@ -202,10 +202,11 @@ class ConfigControl:
                     "apply_hint": "dry_run",
                 }
 
+            # accepted 是校验通过后的路径列表（不是 dict）；值以校验后的 config 为准
             changed = {
-                path: value
-                for path, value in accepted.items()
-                if deep_get(current, path) != value
+                path: deep_get(result["config"], path)
+                for path in accepted
+                if deep_get(current, path) != deep_get(result["config"], path)
             }
             if changed:
                 State.config_updater.write_file(name, result["config"], get_config_mod(name))
